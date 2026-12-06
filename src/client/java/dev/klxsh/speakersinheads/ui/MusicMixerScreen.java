@@ -3,6 +3,7 @@ package dev.klxsh.speakersinheads.ui;
 import dev.klxsh.speakersinheads.audio.PhysicalStereoPair;
 import dev.klxsh.speakersinheads.audio.SpeakerAudioManager;
 import dev.klxsh.speakersinheads.audio.SpeakerGroup;
+import dev.klxsh.speakersinheads.network.NativePlayback;
 import dev.klxsh.speakersinheads.music.AudioMetadataResolver;
 import dev.klxsh.speakersinheads.music.MusicLibrary;
 import dev.klxsh.speakersinheads.music.MusicTrack;
@@ -73,16 +74,17 @@ public final class MusicMixerScreen extends StudioScreen {
         transport = addRenderableWidget(UnifiedMusicPlayer.button("Play", "Control the current speaker session",
                 x + small + 4, y, w - small * 3 - 12, this::toggleTransport));
         addRenderableWidget(UnifiedMusicPlayer.button("Stop", "Stop current playback", x + w - small * 2 - 4, y,
-                small, () -> SpeakerAudioManager.stop(headPosition)));
+                small, () -> { if (!NativePlayback.control(headPosition, "stop", 0)) SpeakerAudioManager.stop(headPosition); }));
         addRenderableWidget(UnifiedMusicPlayer.button(">|", "Next track", x + w - small, y, small, this::playNext));
 
         y += 22;
         int modeWidth = Math.min(82, (w - 90) / 3);
         int volumeWidth = w - modeWidth * 2 - 8;
-        var group = SpeakerAudioManager.getSpeakerGroup(headPosition).orElse(null);
-        var pair = SpeakerAudioManager.getStereoPair(headPosition).orElse(null);
+        var group = activeGroup();
+        var pair = activePair();
         String volumeLabel = group != null ? "Group volume" : pair != null ? "Pair volume" : "Head volume";
-        float volume = group != null ? group.volume() : pair != null ? pair.pairMasterVolume() : headVolume;
+        var shared = NativePlayback.at(headPosition);
+        float volume = shared!=null ? shared.volume()/100f : group != null ? group.volume() : pair != null ? pair.pairMasterVolume() : headVolume;
         addRenderableWidget(new VolumeSlider(x, y, volumeWidth, volumeLabel, volume, value -> {
                     if (group != null) {
                         SpeakerAudioManager.setGroupVolume(headPosition, (float) value);
@@ -91,10 +93,12 @@ public final class MusicMixerScreen extends StudioScreen {
                         SpeakerAudioManager.setPairVolume(headPosition, (float) value);
                         pairVolumeChanged = true;
                     } else setHeadVolume((float) value);
+                    NativePlayback.control(headPosition, "volume", Math.round(value * 100));
                 }));
         addRenderableWidget(UnifiedMusicPlayer.button(repeatLabel(), "Cycle repeat mode", x + volumeWidth + 4,
                 y, modeWidth, () -> {
                     PlaybackSettings.toggleRepeatMode();
+                    NativePlayback.control(headPosition, "loop", PlaybackSettings.repeatMode() == PlaybackSettings.RepeatMode.REPEAT_ONE ? 1 : 0);
                     clearWidgets();
                     init();
                 }));
@@ -114,13 +118,16 @@ public final class MusicMixerScreen extends StudioScreen {
                     footer, unit, () -> SpeakerAudioManager.resyncGroup(headPosition)));
         } else if (pair != null) {
             addRenderableWidget(UnifiedMusicPlayer.button("Swap L/R", "Swap stereo channels", x, footer, unit, () -> {
-                SpeakerAudioManager.swapStereoPair(headPosition);
+                if(!NativePlayback.swapPair(headPosition))SpeakerAudioManager.swapStereoPair(headPosition);
                 clearWidgets();
                 init();
             }));
             addRenderableWidget(UnifiedMusicPlayer.button("Unlink", "Unlink the physical stereo pair", x + unit + 4,
                     footer, unit, () -> {
+                        if(NativePlayback.readOnly(headPosition))return;
+                        NativePlayback.control(headPosition,"stop",0);
                         SpeakerAudioManager.unlinkStereoPair(headPosition);
+                        NativePlayback.layoutChanged(headPosition);
                         clearWidgets();
                         init();
                     }));
@@ -167,10 +174,29 @@ public final class MusicMixerScreen extends StudioScreen {
         };
     }
 
+    private String transportState() {
+        String shared = NativePlayback.mode(headPosition);
+        return shared == null ? SpeakerAudioManager.state(headPosition) : shared;
+    }
+    private SpeakerGroup activeGroup() {
+        var source=NativePlayback.at(headPosition);
+        if(source==null)return SpeakerAudioManager.getSpeakerGroup(headPosition).orElse(null);
+        if(source.stereo() || source.heads().size()<2)return null;
+        var heads=source.heads().stream().map(p->new BlockPos(p.x(),p.y(),p.z())).collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+        return new SpeakerGroup(source.id(),"Server group",net.minecraft.resources.Identifier.parse(source.world()),heads,source.volume()/100f);
+    }
+    private PhysicalStereoPair activePair() {
+        var source=NativePlayback.at(headPosition);
+        if(source==null)return SpeakerAudioManager.getStereoPair(headPosition).orElse(null);
+        if(!source.stereo())return null;
+        var left=source.heads().get(0);var right=source.heads().get(1);
+        return new PhysicalStereoPair(source.id(),"Server pair",net.minecraft.resources.Identifier.parse(source.world()),new BlockPos(left.x(),left.y(),left.z()),new BlockPos(right.x(),right.y(),right.z()),false,source.leftGain()/100f,source.rightGain()/100f,source.volume()/100f);
+    }
+
     private void toggleTransport() {
-        switch (UnifiedMusicPlayer.action(SpeakerAudioManager.state(headPosition))) {
-            case PAUSE -> SpeakerAudioManager.pause(headPosition);
-            case RESUME -> SpeakerAudioManager.resume(headPosition);
+        switch (UnifiedMusicPlayer.action(transportState())) {
+            case PAUSE -> { if (!NativePlayback.control(headPosition, "pause", 0)) SpeakerAudioManager.pause(headPosition); }
+            case RESUME -> { if (!NativePlayback.control(headPosition, "resume", 0)) SpeakerAudioManager.resume(headPosition); }
             case PLAY -> playSelected();
         }
         updateTransport();
@@ -178,8 +204,9 @@ public final class MusicMixerScreen extends StudioScreen {
 
     private void updateTransport() {
         if (transport != null) {
-            UnifiedMusicPlayer.update(transport, SpeakerAudioManager.state(headPosition),
-                    selectedTrack != null && selectedTrack.available());
+            UnifiedMusicPlayer.update(transport, transportState(),
+                    selectedTrack != null && selectedTrack.available() || NativePlayback.at(headPosition) != null
+                            && !NativePlayback.at(headPosition).track().equals("0".repeat(64)));
         }
     }
 
@@ -343,13 +370,15 @@ public final class MusicMixerScreen extends StudioScreen {
     public boolean mouseReleased(MouseButtonEvent event) {
         if (isDraggingSeek && event.button() == 0) {
             isDraggingSeek = false;
-            SpeakerAudioManager.seek(headPosition, previewSeekSeconds);
+            if (!NativePlayback.control(headPosition, "seek", Math.round(previewSeekSeconds * 1000))) SpeakerAudioManager.seek(headPosition, previewSeekSeconds);
             return true;
         }
         return super.mouseReleased(event);
     }
 
     private double getTotalDuration() {
+        var shared = NativePlayback.at(headPosition);
+        if (shared != null && !shared.track().equals("0".repeat(64))) return shared.timeline().duration()/1000.0;
         double total = SpeakerAudioManager.totalDurationSeconds(headPosition);
         MusicTrack current = SpeakerAudioManager.currentTrack(headPosition);
         if (total <= 0 && current != null) {
@@ -375,9 +404,9 @@ public final class MusicMixerScreen extends StudioScreen {
 
         // Header
         graphics.text(font, "Music Player", left + 14, top + 10, StudioUi.text());
-        Optional<PhysicalStereoPair> currentPair = SpeakerAudioManager.getStereoPair(headPosition);
+        Optional<PhysicalStereoPair> currentPair = Optional.ofNullable(activePair());
         String headInfo = headType + " (" + headPosition.getX() + ", " + headPosition.getY() + ", " + headPosition.getZ() + ")";
-        var group = SpeakerAudioManager.getSpeakerGroup(headPosition).orElse(null);
+        var group = activeGroup();
         if (group != null) {
             headInfo = "Group Playback / " + group.name() + " / " + group.size() + " speakers";
         } else if (currentPair.isPresent()) {
@@ -388,7 +417,7 @@ public final class MusicMixerScreen extends StudioScreen {
         // Now Playing & Status line with exact duration
         MusicTrack current = SpeakerAudioManager.currentTrack(headPosition);
         String currentTitle = current == null ? "Nothing playing" : current.title();
-        String playerState = uiError != null ? "Error: " + uiError : SpeakerAudioManager.state(headPosition);
+        String playerState = uiError != null ? "Error: " + uiError : transportState();
         double seconds = isDraggingSeek ? previewSeekSeconds : SpeakerAudioManager.secondsPlayed(headPosition);
         double total = getTotalDuration();
 
@@ -436,9 +465,13 @@ public final class MusicMixerScreen extends StudioScreen {
     }
 
     private void playSelected() {
+        if (selectedTrack == null && NativePlayback.at(headPosition) != null) {
+            if ("Finished".equals(NativePlayback.mode(headPosition))) NativePlayback.control(headPosition,"seek",0);
+            NativePlayback.control(headPosition,"resume",0); return;
+        }
         if (selectedTrack == null || !selectedTrack.available()) return;
         try {
-            SpeakerAudioManager.play(selectedTrack, headPosition, masterVolume, headVolume);
+            if (!NativePlayback.play(headPosition, selectedTrack)) SpeakerAudioManager.play(selectedTrack, headPosition, masterVolume, headVolume);
             uiError = null;
         } catch (RuntimeException exception) {
             uiError = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();

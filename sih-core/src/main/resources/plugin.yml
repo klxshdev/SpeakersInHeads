@@ -1,0 +1,25 @@
+name: SIHCore
+version: '1.0.1'
+main: dev.klxsh.speakersinheads.core.SihCorePlugin
+api-version: '26.3'
+description: SpeakersInHeads Server Core
+permissions:
+  sih.use:
+    default: true
+  sih.listen:
+    default: true
+  sih.publish:
+    description: Create and control owned speakers and upload MP3
+    default: true
+  sih.admin:
+    description: Control speakers owned by other players
+    default: op
+  sih.upload:
+    description: Upload MP3 to the server
+    default: true
+  sih.create:
+    description: Start shared speakers
+    default: true
+  sih.control:
+    description: Change owned shared speakers
+    default: true

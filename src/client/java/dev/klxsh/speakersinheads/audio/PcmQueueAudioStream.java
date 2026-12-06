@@ -22,6 +22,10 @@ public final class PcmQueueAudioStream implements ManagedAudioStream {
     private static final long REPORT_INTERVAL_NANOS = 30_000_000_000L;
 
     private final AudioStream decoder;
+    private PairStartBarrier startBarrier;
+    void setStartBarrier(PairStartBarrier barrier){startBarrier=barrier;}
+    @Override public PairStartBarrier startBarrier(){return startBarrier;}
+    @Override public boolean initiallyPaused(){return paused.get();}
     private final AudioFormat format;
     private final int frameSize;
     private final int chunkBytes;
@@ -59,6 +63,7 @@ public final class PcmQueueAudioStream implements ManagedAudioStream {
     private volatile long nextReportNanos = System.nanoTime() + REPORT_INTERVAL_NANOS;
     private ByteBuffer current = ByteBuffer.allocate(0);
     private ByteBuffer lastReturned;
+    private long latePairBytes;
 
     public PcmQueueAudioStream(AudioStream decoder) {
         this(decoder, "local audio", 0.0);
@@ -69,6 +74,9 @@ public final class PcmQueueAudioStream implements ManagedAudioStream {
     }
 
     public PcmQueueAudioStream(AudioStream decoder, String sourceLabel, double startOffsetSeconds) {
+        this(decoder,sourceLabel,startOffsetSeconds,PREBUFFER_MILLIS);
+    }
+    PcmQueueAudioStream(AudioStream decoder,String sourceLabel,double startOffsetSeconds,int prebufferMillis) {
         this.decoder = decoder;
         this.sourceLabel = sourceLabel;
         this.startOffsetSeconds = Math.max(0.0, startOffsetSeconds);
@@ -87,7 +95,7 @@ public final class PcmQueueAudioStream implements ManagedAudioStream {
         }
         long bytesPerChunk = Math.round(format.getFrameRate() * frameSize * BUFFER_MILLIS / 1000.0);
         this.chunkBytes = (int) Math.max(frameSize, bytesPerChunk - bytesPerChunk % frameSize);
-        this.prebufferFrames = Math.max(1, Math.round(format.getFrameRate() * PREBUFFER_MILLIS / 1000.0));
+        this.prebufferFrames = Math.max(1, Math.round(format.getFrameRate() * prebufferMillis / 1000.0));
         this.silence = ByteBuffer.allocateDirect(chunkBytes);
         for (int i = 0; i < QUEUE_CHUNKS + 1; i++) {
             if (!free.offer(ByteBuffer.allocateDirect(chunkBytes))) {
@@ -130,9 +138,19 @@ public final class PcmQueueAudioStream implements ManagedAudioStream {
         int outputLimit = Math.min(requestedBytes, chunkBytes);
         outputLimit -= outputLimit % frameSize;
         if (outputLimit == 0) return null;
-        if (paused.get()) return silenceView(outputLimit);
+        if (paused.get() && startBarrier==null) return silenceView(outputLimit);
 
         recyclePreviousChunk();
+        if(startBarrier!=null && latePairBytes>0){
+            // Same policy as GroupMemberAudioStream: a silent native interval must not be replayed late.
+            // Only already decoded PCM is discarded here; never block the sound executor.
+            for(int i=0;i<QUEUE_CHUNKS+1 && latePairBytes>0;i++){
+                if(!current.hasRemaining()){current=pcm.poll();if(current==null){current=ByteBuffer.allocate(0);break;}}
+                int skip=(int)Math.min(latePairBytes,current.remaining());current.position(current.position()+skip);latePairBytes-=skip;
+                if(!current.hasRemaining()){current.clear();free.offer(current);current=ByteBuffer.allocate(0);}
+            }
+            if(latePairBytes>0 && !producerDone.get())return pairUnderrun(outputLimit);
+        }
         if (!current.hasRemaining()) {
             ByteBuffer available = pcm.poll();
             if (available == null) {
@@ -144,6 +162,7 @@ public final class PcmQueueAudioStream implements ManagedAudioStream {
                     return null;
                 }
                 underruns.increment();
+                if(startBarrier!=null){latePairBytes+=outputLimit;consumedFrames.addAndGet(outputLimit/frameSize);}
                 return silenceView(outputLimit);
             }
             current = available;
@@ -177,6 +196,7 @@ public final class PcmQueueAudioStream implements ManagedAudioStream {
         result.limit(count);
         return result;
     }
+    private ByteBuffer pairUnderrun(int bytes){underruns.increment();latePairBytes+=bytes;consumedFrames.addAndGet(bytes/frameSize);return silenceView(bytes);}
 
     private void recyclePreviousChunk() {
         ByteBuffer previous = lastReturned;

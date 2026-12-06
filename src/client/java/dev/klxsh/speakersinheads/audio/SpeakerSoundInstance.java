@@ -53,6 +53,9 @@ public final class SpeakerSoundInstance extends AbstractSoundInstance
     private final AtomicReference<String> error = new AtomicReference<>();
     private volatile ManagedAudioStream stream;
     private volatile HeadState headState = HeadState.ACTIVE;
+    private boolean physicalPair;
+    void markPhysicalPair(){physicalPair=true;}
+    boolean physicalPair(){return physicalPair;}
 
     /** User-controlled gain: master × head, in [0, 1]. */
     private volatile float userGain = 1.0f;
@@ -60,6 +63,7 @@ public final class SpeakerSoundInstance extends AbstractSoundInstance
     /** Distance-based gain computed every tick, in [0, 1]. */
     private volatile float spatialGain = 1.0f;
     private volatile boolean underwater;
+    private int cloudRadius;
     private volatile float occlusion;
 
     public SpeakerSoundInstance(Path file, BlockPos blockPosition, Identifier dimension) {
@@ -280,6 +284,8 @@ public final class SpeakerSoundInstance extends AbstractSoundInstance
         return false;
     }
 
+    void setCloudRadius(int radius) { cloudRadius = radius; }
+
     private void updateSpatialGain(Minecraft client) {
         LocalPlayer player = client.player;
         if (player == null) return;
@@ -288,7 +294,9 @@ public final class SpeakerSoundInstance extends AbstractSoundInstance
         Vec3 emitterPos = new Vec3(x, y, z);
         SpatialSettings settings = SpatialSettings.get();
         float distance = (float) listenerPos.distanceTo(emitterPos);
-        float newSpatialGain = settings.gainForDistance(distance);
+        float scaledDistance = cloudRadius > 0 && cloudRadius < settings.maxDistance()
+                ? distance * settings.maxDistance() / cloudRadius : distance;
+        float newSpatialGain = settings.gainForDistance(scaledDistance);
         occlusion = newSpatialGain > 0.0f
                 ? AudioOcclusionDetector.calculateOcclusion(client.level, listenerPos, emitterPos) : 0.0f;
         ManagedAudioStream current = stream;

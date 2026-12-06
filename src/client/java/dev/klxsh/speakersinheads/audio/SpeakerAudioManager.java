@@ -86,6 +86,8 @@ public final class SpeakerAudioManager {
                 MusicTrack finished = session.track();
                 session.stopAndRelease();
                 SESSIONS.values().removeIf(s -> s == session);
+                if (session instanceof GroupAudioSession shared && shared.cloudRadius > 0 ||
+                        session instanceof PhysicalStereoSession sharedPair && sharedPair.cloudId != null) continue;
 
                 // Auto-advance to next track respecting Repeat / Shuffle settings
                 List<MusicTrack> libraryTracks = dev.klxsh.speakersinheads.music.MusicLibrary.tracks();
@@ -129,6 +131,84 @@ public final class SpeakerAudioManager {
                 }
             }
         }
+    }
+
+    public static void playShared(MusicTrack track, java.util.UUID id, Identifier dimension,
+                                  Set<BlockPos> members, float volume, int radius, double offset) {
+        playShared(track,id,dimension,members,volume,radius,offset,null);
+    }
+
+    public static void playShared(MusicTrack track, java.util.UUID id, Identifier dimension,
+                                  Set<BlockPos> members, float volume, int radius, double offset,
+                                  java.util.function.DoubleSupplier authoritativePosition) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.level == null || !client.level.dimension().identifier().equals(dimension)) return;
+        SpeakerGroup group = new SpeakerGroup(id, track.title(), dimension, members, volume);
+        Set<Session> previous = new HashSet<>();
+        for (BlockPos pos : members) {
+            Session existing = SESSIONS.get(new SpeakerKey(dimension.toString(), pos));
+            if (existing != null) previous.add(existing);
+        }
+        previous.forEach(Session::stopAndRelease);
+        SESSIONS.values().removeIf(previous::contains);
+        GroupAudioSession shared = new GroupAudioSession(group, track, dimension, offset, authoritativePosition);
+        shared.cloudRadius = radius;
+        for (BlockPos pos : members) SESSIONS.put(new SpeakerKey(dimension.toString(), pos), shared);
+        shared.start(client);
+    }
+
+    public static void stopShared(java.util.UUID id) {
+        SESSIONS.values().removeIf(session -> {
+            if (session instanceof GroupAudioSession group && group.cloudRadius > 0 && group.group.id().equals(id)) {
+                group.stopAndRelease();
+                return true;
+            }
+            if (session instanceof PhysicalStereoSession pair && id.equals(pair.cloudId)) {
+                pair.stopAndRelease();
+                return true;
+            }
+            return false;
+        });
+    }
+
+    public static double sharedSeconds(java.util.UUID id) {
+        return SESSIONS.values().stream().filter(session -> session instanceof GroupAudioSession group
+                && group.cloudRadius > 0 && group.group.id().equals(id)
+                || session instanceof PhysicalStereoSession pair && id.equals(pair.cloudId)).findFirst().map(Session::secondsPlayed).orElse(-1.0);
+    }
+
+    public static void setSharedVolume(java.util.UUID id, float volume) {
+        Set<Session> updated = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Session session : SESSIONS.values()) {
+            if (!updated.add(session)) continue;
+            if (session instanceof GroupAudioSession group && group.cloudRadius > 0 && group.group.id().equals(id)) {
+                group.group.setVolume(volume);
+                group.setGain(volume);
+            } else if (session instanceof PhysicalStereoSession pair && id.equals(pair.cloudId)) {
+                pair.pair.setPairMasterVolume(volume);
+                pair.setGain(volume);
+            }
+        }
+    }
+
+    public static void playSharedPair(MusicTrack track, java.util.UUID id, Identifier dimension,
+                                      BlockPos left, BlockPos right, float volume, float leftGain, float rightGain, int radius, double offset, double duration) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.level == null || !client.level.dimension().identifier().equals(dimension) || left.equals(right)) return;
+        Set<Session> previous = new HashSet<>();
+        for (BlockPos pos : Set.of(left, right)) {
+            Session old = SESSIONS.get(new SpeakerKey(dimension.toString(), pos));
+            if (old != null) previous.add(old);
+        }
+        previous.forEach(Session::stopAndRelease);
+        SESSIONS.values().removeIf(previous::contains);
+        PhysicalStereoPair pair = new PhysicalStereoPair(id, track.title(), dimension, left, right, false, leftGain, rightGain, volume);
+        PhysicalStereoSession session = new PhysicalStereoSession(pair, track, dimension, offset, duration);
+        session.cloudId = id;
+        session.cloudRadius = radius;
+        SESSIONS.put(new SpeakerKey(dimension.toString(), left.immutable()), session);
+        SESSIONS.put(new SpeakerKey(dimension.toString(), right.immutable()), session);
+        session.start(client);
     }
 
     public static void play(MusicTrack track, BlockPos position, float masterVolume, float headVolume) {
@@ -726,6 +806,9 @@ public final class SpeakerAudioManager {
     }
 
     private static final class PhysicalStereoSession implements Session {
+        private CompletableFuture<AudioStreamFactory.VirtualStereoStreams> opening;
+        private java.util.UUID cloudId;
+        private int cloudRadius;
         private final PhysicalStereoPair pair;
         private final MusicTrack track;
         private final Identifier dimension;
@@ -741,11 +824,15 @@ public final class SpeakerAudioManager {
         private volatile SpeakerSoundInstance rightSound;
 
         PhysicalStereoSession(PhysicalStereoPair pair, MusicTrack track, Identifier dimension, double offset) {
+            this(pair, track, dimension, offset, AudioMetadataResolver.getDurationSeconds(track.path()));
+        }
+
+        PhysicalStereoSession(PhysicalStereoPair pair, MusicTrack track, Identifier dimension, double offset, double duration) {
             this.pair = pair;
             this.track = track;
             this.dimension = dimension;
             this.baseOffsetSeconds = offset;
-            this.durationSeconds = AudioMetadataResolver.getDurationSeconds(track.path());
+            this.durationSeconds = duration;
             this.startNanos = System.nanoTime();
         }
 
@@ -791,6 +878,7 @@ public final class SpeakerAudioManager {
         @Override
         public void stopAndRelease() {
             stopped = true;
+            releaseOpening();
             if (leftSound != null) { leftSound.stopAndRelease(); leftSound = null; }
             if (rightSound != null) { rightSound.stopAndRelease(); rightSound = null; }
         }
@@ -825,6 +913,7 @@ public final class SpeakerAudioManager {
 
         @Override
         public boolean needsRebind(Minecraft client) {
+            if (opening != null && !opening.isDone()) return false;
             if (stopped || paused || isFinished() || client.level == null) return false;
             long now = System.nanoTime();
             if (now - lastRebindNanos < 3_000_000_000L) return false;
@@ -871,7 +960,12 @@ public final class SpeakerAudioManager {
             }
 
             CompletableFuture<AudioStreamFactory.VirtualStereoStreams> streamsFuture =
-                    AudioStreamFactory.openPhysicalStereoPairPrebuffered(track.path(), currentOffset);
+                    AudioStreamFactory.openPhysicalStereoPairPrebuffered(track.path(), currentOffset).thenApply(streams->{
+                        var barrier=new PairStartBarrier((leftLoaded?1:0)+(rightLoaded?1:0));
+                        streams.left().setStartBarrier(barrier);streams.right().setStartBarrier(barrier);return streams;
+                    });
+            releaseOpening();
+            opening = streamsFuture;
 
             float leftGain = SpeakerAudioManager.masterVolume * pair.pairMasterVolume() * pair.leftVolume();
             float rightGain = SpeakerAudioManager.masterVolume * pair.pairMasterVolume() * pair.rightVolume();
@@ -882,8 +976,11 @@ public final class SpeakerAudioManager {
                         dimension,
                         () -> streamsFuture.thenApply(AudioStreamFactory.VirtualStereoStreams::left));
                 leftSound.setGain(leftGain);
+                if (cloudId != null) leftSound.setCloudRadius(cloudRadius);
+                leftSound.markPhysicalPair();
                 if (client.getSoundManager().play(leftSound) == net.minecraft.client.sounds.SoundEngine.PlayResult.NOT_STARTED) {
                     leftSound = null;
+                    GroupChannelControl.abandonPairStart(client,streamsFuture);
                 }
             }
             if (leftSound == null) streamsFuture.thenAccept(streams -> closeUnused(streams.left()));
@@ -894,8 +991,11 @@ public final class SpeakerAudioManager {
                         dimension,
                         () -> streamsFuture.thenApply(AudioStreamFactory.VirtualStereoStreams::right));
                 rightSound.setGain(rightGain);
+                if (cloudId != null) rightSound.setCloudRadius(cloudRadius);
+                rightSound.markPhysicalPair();
                 if (client.getSoundManager().play(rightSound) == net.minecraft.client.sounds.SoundEngine.PlayResult.NOT_STARTED) {
                     rightSound = null;
+                    GroupChannelControl.abandonPairStart(client,streamsFuture);
                 }
             }
             if (rightSound == null) streamsFuture.thenAccept(streams -> closeUnused(streams.right()));
@@ -904,6 +1004,14 @@ public final class SpeakerAudioManager {
         private static void closeUnused(PcmQueueAudioStream stream) {
             try { stream.close(); }
             catch (java.io.IOException failure) { LOGGER.debug("Could not close an unused stereo stream", failure); }
+        }
+        private void releaseOpening() {
+            var previous = opening;
+            opening = null;
+            if (previous != null) previous.thenAccept(streams -> {
+                closeUnused(streams.left());
+                closeUnused(streams.right());
+            });
         }
         @Override
         public void onSoundStopped(SpeakerSoundInstance sound) {
@@ -918,6 +1026,7 @@ public final class SpeakerAudioManager {
     }
 
     private static final class GroupAudioSession implements Session {
+        private final java.util.function.DoubleSupplier authoritativePosition;
         private final SpeakerGroup group;
         private final MusicTrack track;
         private final Identifier dimension;
@@ -930,10 +1039,17 @@ public final class SpeakerAudioManager {
         private String error;
         private long nextChannelRetryNanos;
         private long nextManualSyncNanos;
+        private int cloudRadius;
         private CompletableFuture<GroupRingBroadcastStream> opening;
         private GroupRingBroadcastStream broadcast;
 
         GroupAudioSession(SpeakerGroup group, MusicTrack track, Identifier dimension, double offset) {
+            this(group,track,dimension,offset,null);
+        }
+
+        GroupAudioSession(SpeakerGroup group, MusicTrack track, Identifier dimension, double offset,
+                          java.util.function.DoubleSupplier authoritativePosition) {
+            this.authoritativePosition=authoritativePosition;
             this.group = group;
             this.track = track;
             this.dimension = dimension;
@@ -1014,6 +1130,7 @@ public final class SpeakerAudioManager {
 
         @Override
         public double secondsPlayed() {
+            if(authoritativePosition!=null)return Math.max(0,authoritativePosition.getAsDouble());
             double seconds = clock.seconds();
             return durationSeconds > 0 ? Math.min(seconds, durationSeconds) : seconds;
         }
@@ -1033,7 +1150,7 @@ public final class SpeakerAudioManager {
                     || !SpeakerSoundInstance.isSupportedHead(client.level.getBlockState(pos))) return false;
             SpatialSettings spatial = SpatialSettings.get();
             if (client.player == null || !spatial.isEnabled()) return true;
-            double maxDistance = spatial.maxDistance();
+            double maxDistance = cloudRadius > 0 ? Math.min(cloudRadius, spatial.maxDistance()) : spatial.maxDistance();
             return client.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) <= maxDistance * maxDistance;
         }
 
@@ -1082,7 +1199,9 @@ public final class SpeakerAudioManager {
             Set<BlockPos> positions = group.members();
             if (opening == null && positions.stream().noneMatch(pos -> eligible(client, pos))) return;
             if (opening == null) {
-                opening = AudioStreamFactory.openGroupBroadcast(track.path(), clock.seconds(), () -> clock.seconds());
+                opening = authoritativePosition==null
+                        ? AudioStreamFactory.openGroupBroadcast(track.path(), clock.seconds(), () -> clock.seconds())
+                        : AudioStreamFactory.openGroupBroadcast(track.path(), secondsPlayed(), authoritativePosition);
             }
             if (!opening.isDone()) return;
             try {
@@ -1114,7 +1233,8 @@ public final class SpeakerAudioManager {
                 SpeakerSoundInstance sound = new SpeakerSoundInstance(track.path(), pos, Vec3.atCenterOf(pos),
                         dimension, () -> CompletableFuture.completedFuture(
                                 currentBroadcast.createMemberStream(group.id().toString(), pos)));
-            sound.setGain(masterVolume * group.volume());
+                sound.setCloudRadius(cloudRadius);
+                sound.setGain(masterVolume * group.volume());
                 sound.initializeAcoustics(client);
                 var result = client.getSoundManager().play(sound);
                 if (result == net.minecraft.client.sounds.SoundEngine.PlayResult.NOT_STARTED) {

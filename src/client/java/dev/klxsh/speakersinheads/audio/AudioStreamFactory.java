@@ -100,13 +100,13 @@ public final class AudioStreamFactory {
                 String label = (path.getFileName() != null ? path.getFileName() : path) + (physicalPair ? " [Pair" : " [Virtual");
                 PcmQueueAudioStream left;
                 try {
-                    left = new PcmQueueAudioStream(leftSource, label + "-L]", offset);
+                      left = new PcmQueueAudioStream(leftSource, label + "-L]", offset,physicalPair?500:250);
                 } catch (RuntimeException failure) {
                     closeAfterFailure(rightSource, failure);
                     throw failure;
                 }
                 try {
-                    return new VirtualStereoStreams(left, new PcmQueueAudioStream(rightSource, label + "-R]", offset));
+                      return new VirtualStereoStreams(left, new PcmQueueAudioStream(rightSource, label + "-R]", offset,physicalPair?500:250));
                 } catch (RuntimeException failure) {
                     closeAfterFailure(left, failure);
                     throw failure;

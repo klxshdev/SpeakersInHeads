@@ -23,6 +23,7 @@ public final class SpeakersInHeadsClient implements ClientModInitializer {
         dev.klxsh.speakersinheads.audio.SpeakerGroupManager.initialize();
         MusicLibrary.initialize();
         SpeakerAudioManager.initialize();
+        dev.klxsh.speakersinheads.network.CoreDiscovery.initialize();
         dev.klxsh.speakersinheads.audio.SpeakerAnimationManager.initialize();
         PlayerHeadInteraction.register();
         LOGGER.info("SpeakersInHeads client initialized; local music library is at {}",

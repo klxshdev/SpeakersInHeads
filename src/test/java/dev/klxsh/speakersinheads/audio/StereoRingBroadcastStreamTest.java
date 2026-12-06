@@ -72,11 +72,12 @@ class StereoRingBroadcastStreamTest {
         assertEquals(0, rightEof.remaining());
 
         leftStream.close();
+        rightStream.close();
         assertEquals(1, source.closeCount.get());
     }
 
     @Test
-    void handlesReaderDriftAndLagOverrunSafely() throws IOException {
+    void handlesReaderDriftAndLagOverrunSafely() throws Exception {
         // Prepare a stream with 70,000 frames (exceeding ring capacity of 65536)
         int sampleCount = 70000;
         byte[] bigData = new byte[sampleCount * 4];
@@ -93,20 +94,19 @@ class StereoRingBroadcastStreamTest {
         AudioStream rightStream = broadcaster.rightStream();
 
         // Left reads 68000 frames
-        int leftBytes = 68000 * 2;
-        while (leftBytes > 0) {
-            int toRead = Math.min(leftBytes, 8192);
-            ByteBuffer readBuf = leftStream.read(toRead);
-            if (!readBuf.hasRemaining()) break;
-            leftBytes -= readBuf.remaining();
-        }
+        var fast=java.util.concurrent.CompletableFuture.runAsync(()->{try{
+            int leftBytes = 68000 * 2;
+            while(leftBytes>0){var chunk=leftStream.read(Math.min(leftBytes,8192));if(!chunk.hasRemaining())break;leftBytes-=chunk.remaining();}
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}});
 
         // Right has not read anything yet (extreme lag/overrun scenario)
         // Now Right attempts to read: it should be gracefully caught up without crashing
-        ByteBuffer rightChunk = rightStream.read(2048);
-        assertTrue(rightChunk.remaining() > 0);
-
-        broadcaster.close();
+        try {
+            Thread.sleep(100);
+            assertFalse(fast.isDone(),"The fast producer must wait rather than overwrite its partner's samples");
+            ByteBuffer rightChunk = rightStream.read(2048).order(ByteOrder.LITTLE_ENDIAN);
+            assertEquals((short)10,rightChunk.getShort(),"Late channel must still receive its original first frame");
+        } finally {broadcaster.close();fast.get(3,java.util.concurrent.TimeUnit.SECONDS);}
     }
 
     private static class MockStereoStream implements AudioStream {

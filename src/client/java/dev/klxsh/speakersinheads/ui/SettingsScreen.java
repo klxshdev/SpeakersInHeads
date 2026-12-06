@@ -44,6 +44,8 @@ final class SettingsScreen extends StudioScreen {
             button("Groups", "Playback and member controls for this speaker", left, top + 84, col, () -> show(Page.GROUPS));
             button("Library & Import", "Music folder, auto refresh and import", left + col + 6, top + 84, col,
                     () -> show(Page.LIBRARY));
+            button("Multiplayer", "Automatic SIH Core connection and MP3 sharing", left, top + 106, contentWidth,
+                    () -> open(new NativeMultiplayerScreen(this)));
         } else if (page == Page.GROUPS) {
             var group = SpeakerAudioManager.getSpeakerGroup(head).orElse(null);
             if (group != null) {
@@ -52,6 +54,7 @@ final class SettingsScreen extends StudioScreen {
                     @Override protected void updateMessage() { setMessage(groupVolume(value)); }
                     @Override protected void applyValue() {
                         SpeakerAudioManager.setGroupVolume(head, (float) value);
+                        dev.klxsh.speakersinheads.network.NativePlayback.control(head,"volume",Math.round(value*100));
                         groupVolumeChanged = true;
                     }
                 });
@@ -71,8 +74,10 @@ final class SettingsScreen extends StudioScreen {
                     });
             int col = (contentWidth - 6) / 2;
             button("Smart Music Import", "Analyze a link or import your own file", left, top + 80, col,
-                    () -> open(new SmartImportScreen(this, track -> SpeakerAudioManager.play(
-                            track, head, SpeakerAudioManager.masterVolume(), SpeakerAudioManager.headVolume(head)))));
+                    () -> open(new SmartImportScreen(this, track -> {
+                        if(!dev.klxsh.speakersinheads.network.NativePlayback.play(head,track)) SpeakerAudioManager.play(
+                                track, head, SpeakerAudioManager.masterVolume(), SpeakerAudioManager.headVolume(head));
+                    })));
             button("Refresh Library", "Scan the music folder now", left + col + 6, top + 80, col, MusicLibrary::refresh);
         }
         if (page != Page.SECTIONS) button("Back", "Return to Settings sections", left, top + 125, 67, () -> show(Page.SECTIONS));

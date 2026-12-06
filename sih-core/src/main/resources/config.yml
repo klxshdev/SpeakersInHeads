@@ -1,0 +1,6 @@
+# Disk storage is independent of the original music folders on clients.
+storage-limit-mib: 512
+# Each player has one acknowledged upload and one pull-driven download.
+# Control messages have priority over MP3 data.
+transfer-kib-per-second: 128
+transfer-global-kib-per-second: 512

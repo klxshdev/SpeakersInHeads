@@ -15,6 +15,7 @@ public final class ClientPreferences {
     private ClientPreferences() {}
 
     public static synchronized void initialize() {
+        VALUES.setProperty("cloudDiagnostics", "false");
         file = FabricLoader.getInstance().getConfigDir().resolve("speakersinheads/client.properties");
         if (!Files.isRegularFile(file)) return;
         try (var input = Files.newInputStream(file)) {
@@ -26,6 +27,10 @@ public final class ClientPreferences {
 
     public static synchronized String get(String key, String fallback) {
         return VALUES.getProperty(key, fallback);
+    }
+
+    public static boolean cloudDiagnostics() {
+        return Boolean.getBoolean("sih.cloudDiagnostics") || Boolean.parseBoolean(get("cloudDiagnostics", "false"));
     }
 
     public static float getUnit(String key, float fallback) {

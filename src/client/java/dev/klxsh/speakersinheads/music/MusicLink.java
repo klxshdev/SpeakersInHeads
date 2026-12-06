@@ -6,7 +6,7 @@ import java.util.Locale;
 /** Canonical service links are metadata inputs. Only DIRECT may be passed to audio transport. */
 public record MusicLink(Service service, URI original, String id, String market) {
     public enum Service {
-        SPOTIFY("Spotify"), APPLE("Apple Music"), YANDEX("Yandex Music"), YOUTUBE("YouTube Music"),
+        APPLE("Apple Music"), YANDEX("Yandex Music"), YOUTUBE("YouTube Music"),
         JAMENDO("Jamendo"), DIRECT("Direct audio");
         private final String label;
         Service(String label) { this.label = label; }
@@ -18,10 +18,6 @@ public record MusicLink(Service service, URI original, String id, String market)
         try { url = DirectAudioHttp.validate(URI.create(value.strip())); }
         catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("Enter a valid public HTTP or HTTPS URL."); }
         String host = url.getHost().toLowerCase(Locale.ROOT), path = url.getPath();
-        if (host.equals("open.spotify.com") && path.matches("/(?:intl-[A-Za-z-]+/)?track/[A-Za-z0-9]{22}/?")) {
-            String id = tail(path);
-            return new MusicLink(Service.SPOTIFY, URI.create("https://open.spotify.com/track/" + id), id, "");
-        }
         if (host.equals("music.apple.com") && path.matches("/[A-Za-z]{2}/(?:album|song)/.+")) {
             String id = path.contains("/album/") ? parameter(url, "i") : tail(path);
             if (id.matches("[0-9]{1,17}")) {

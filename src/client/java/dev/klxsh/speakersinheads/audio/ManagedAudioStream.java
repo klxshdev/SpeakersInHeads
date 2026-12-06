@@ -9,6 +9,8 @@ import java.io.IOException;
  * Decouples sound instance management from specific streaming strategies (e.g. queue vs. direct ring).
  */
 public interface ManagedAudioStream extends AudioStream {
+    default PairStartBarrier startBarrier(){return null;}
+    default boolean initiallyPaused(){return false;}
 
     /** Sets paused state without closing the underlying stream. */
     void setPaused(boolean value);

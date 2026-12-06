@@ -24,9 +24,7 @@ class SmartMusicImportTest {
 
     @Test
     void canonicalLinksStripSharingParametersAndTrackPagesCannotBecomeDirectAudio() {
-        var spotify = MusicLink.parse("https://open.spotify.com/intl-de/track/4cOdK2wGLETKBW3PvgPWqT?si=share");
-        assertEquals(MusicLink.Service.SPOTIFY, spotify.service());
-        assertFalse(spotify.original().toString().contains("si="));
+        assertThrows(IllegalArgumentException.class, () -> MusicLink.parse("https://open.spotify.com/intl-de/track/4cOdK2wGLETKBW3PvgPWqT?si=share"));
         var apple = MusicLink.parse("https://music.apple.com/us/album/album-slug/145111?i=145222");
         assertEquals("145222", apple.id());
         assertEquals("us", apple.market());
@@ -47,13 +45,6 @@ class SmartMusicImportTest {
         assertEquals("Album", apple.album());
         assertEquals(123, apple.seconds());
         assertEquals(2018, apple.year());
-        var spotify = MetadataProviders.parseSpotify(JsonParser.parseString("""
-                {"title":"Track","thumbnail_url":"https://i.scdn.co/image/test"}
-                """).getAsJsonObject());
-        assertEquals("Track", spotify.title());
-        assertEquals("", spotify.artist());
-        assertEquals(0, spotify.seconds());
-        assertNotNull(spotify.artwork());
     }
 
     @Test
@@ -83,20 +74,6 @@ class SmartMusicImportTest {
         ogg[28] = 1;
         System.arraycopy("vorbis".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, ogg, 29, 6);
         assertEquals("OGG", DirectAudioHttp.previewAudio(ogg, -1).format());
-    }
-
-    @Test
-    void spotifyDoesNotUseTheProviderNameAsTheArtistAndUsesOfficialAlbumArtwork() {
-        var embed = MetadataProviders.parseSpotify(JsonParser.parseString("""
-                {"title":"Sextape","author_name":"Spotify"}
-                """).getAsJsonObject());
-        assertEquals("Sextape", embed.title());
-        assertEquals("", embed.artist());
-        var track = MetadataProviders.parseSpotifyTrack(JsonParser.parseString("""
-                {"name":"Sextape","artists":[{"name":"Deftones"}],"album":{"images":[{"width":300,"url":"https://i.scdn.co/image/cover"}]}}
-                """).getAsJsonObject());
-        assertEquals("Deftones", track.artist());
-        assertEquals("https://i.scdn.co/image/cover", track.artwork().toString());
     }
 
     @Test

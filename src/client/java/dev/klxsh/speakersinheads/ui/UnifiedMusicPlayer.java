@@ -13,7 +13,7 @@ final class UnifiedMusicPlayer {
 
     static Action action(String state) {
         if (state.startsWith("Paused")) return Action.RESUME;
-        if (state.startsWith("Playing") || state.equals("Loading")) return Action.PAUSE;
+        if (state.startsWith("Playing") || state.equals("Loading") || state.equals("Preparing") || state.equals("Buffering")) return Action.PAUSE;
         return Action.PLAY;
     }
 

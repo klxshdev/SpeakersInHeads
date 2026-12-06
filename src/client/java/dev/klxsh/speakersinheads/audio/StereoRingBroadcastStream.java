@@ -33,6 +33,7 @@ public final class StereoRingBroadcastStream {
     private long readIndexR = 0;
 
     private boolean eofReached = false;
+    private boolean leftClosed,rightClosed;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     private final ChannelAudioStream leftStream;
@@ -67,7 +68,7 @@ public final class StereoRingBroadcastStream {
             return ByteBuffer.allocate(0);
         }
 
-        int requestedFrames = requestedBytes / 2; // 2 bytes per 16-bit mono frame
+        int requestedFrames = Math.min(requestedBytes / 2,CAPACITY/4); // bounded even for an oversized caller request
         if (requestedFrames == 0) {
             return ByteBuffer.allocate(0);
         }
@@ -75,15 +76,16 @@ public final class StereoRingBroadcastStream {
         synchronized (lock) {
             long myReadIndex = isLeft ? readIndexL : readIndexR;
 
-            // Lag / overrun protection: if a reader falls too far behind, advance cursor to stay within ring
-            if (writeIndex - myReadIndex > CAPACITY - 4096) {
-                myReadIndex = writeIndex - (CAPACITY / 2);
-            }
-
             // Fill ring if this reader needs more frames
             while ((writeIndex - myReadIndex) < requestedFrames && !eofReached && !closed.get()) {
-                readMoreStereoFrames();
+                if(isLeft?leftClosed:rightClosed)return ByteBuffer.allocate(0);
+                long slowest=Math.min(leftClosed?writeIndex:readIndexL,rightClosed?writeIndex:readIndexR);
+                if(writeIndex-slowest>CAPACITY-CHUNK_STEREO_FRAMES) {
+                    // This is a decoder-worker wait, never an OpenAL read. Preserve the other channel's samples.
+                    try{lock.wait();}catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("Stereo preparation interrupted",interrupted);}
+                } else readMoreStereoFrames();
             }
+            if(closed.get())return ByteBuffer.allocate(0);
 
             long availableFrames = writeIndex - myReadIndex;
             if (availableFrames <= 0) {
@@ -112,6 +114,7 @@ public final class StereoRingBroadcastStream {
             } else {
                 readIndexR = myReadIndex;
             }
+            lock.notifyAll();
 
             out.flip();
             return out;
@@ -159,6 +162,7 @@ public final class StereoRingBroadcastStream {
     public void close() throws IOException {
         if (!closed.compareAndSet(false, true)) return;
         synchronized (lock) {
+            lock.notifyAll();
             stereoSource.close();
         }
     }
@@ -182,7 +186,9 @@ public final class StereoRingBroadcastStream {
 
         @Override
         public void close() throws IOException {
-            StereoRingBroadcastStream.this.close();
+            boolean last;
+            synchronized(lock){if(isLeft)leftClosed=true;else rightClosed=true;last=leftClosed && rightClosed;lock.notifyAll();}
+            if(last)StereoRingBroadcastStream.this.close();
         }
     }
 }

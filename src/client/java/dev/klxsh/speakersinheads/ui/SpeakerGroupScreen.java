@@ -77,6 +77,7 @@ public final class SpeakerGroupScreen extends StudioScreen {
             int bWidth = (contentWidth - 12) / 3;
             Button leaveBtn = StudioUi.button(Component.literal("Leave Group"), button -> {
                 SpeakerAudioManager.removeSpeakerFromGroup(currentHeadPos);
+                dev.klxsh.speakersinheads.network.NativePlayback.layoutChanged(currentHeadPos);
                 onClose();
             }).bounds(left + 14, actionY, bWidth, 18).build();
             leaveBtn.setTooltip(Tooltip.create(Component.literal("Remove only this head from the group")));
@@ -90,7 +91,9 @@ public final class SpeakerGroupScreen extends StudioScreen {
 
             Button disbandBtn = StudioUi.button(Component.literal("Disband Group"), button -> {
                 SpeakerAudioManager.stop(currentHeadPos);
+                dev.klxsh.speakersinheads.network.NativePlayback.control(currentHeadPos,"stop",0);
                 SpeakerGroupManager.deleteGroup(group.id());
+                dev.klxsh.speakersinheads.network.NativePlayback.layoutChanged(currentHeadPos);
                 onClose();
             }).bounds(left + 14 + (bWidth + 6) * 2, actionY, bWidth, 18).build();
             disbandBtn.setTooltip(Tooltip.create(Component.literal("Permanently delete this group and stop all speakers")));
@@ -147,6 +150,7 @@ public final class SpeakerGroupScreen extends StudioScreen {
                     members.add(target.pos);
 
                     SpeakerGroupManager.createGroup(groupName, dim, members);
+                dev.klxsh.speakersinheads.network.NativePlayback.layoutChanged(currentHeadPos);
                     onClose();
                 }).bounds(left + 14, listTop + i * rowHeight, contentWidth, rowHeight - 2).build();
 

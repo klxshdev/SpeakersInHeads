@@ -19,15 +19,27 @@ abstract class GroupChannelMixin implements GroupPauseChannel {
     @Shadow public abstract void play();
     @Unique private boolean sih$groupPaused;
     @Unique private boolean sih$pendingPlay;
+    @Unique private dev.klxsh.speakersinheads.audio.PairStartBarrier sih$startBarrier;
+    @Unique private boolean sih$startReleased;
 
     @Override public int sih$source() { return source; }
     @Override public void sih$setGroupPaused(boolean paused) { sih$groupPaused = paused; }
     @Override public boolean sih$hasPendingPlay() { return sih$pendingPlay; }
+    @Override public boolean sih$canStart() { return sih$startBarrier==null || sih$startReleased; }
     @Override public void sih$clearPendingPlay() { sih$pendingPlay = false; }
 
     @Inject(method = "play", at = @At("HEAD"), cancellable = true)
     private void sih$holdNewSource(CallbackInfo callback) {
-        if (sih$groupPaused) {
+        if(sih$startBarrier!=null && !sih$startReleased){
+            sih$pendingPlay=true;
+            sih$startBarrier.ready(source,()->{
+                sih$startReleased=true;
+                boolean canPlay=!sih$groupPaused && !net.minecraft.client.Minecraft.getInstance().isPaused();
+                sih$pendingPlay=!canPlay;return canPlay;
+            });
+            callback.cancel();return;
+        }
+        if (sih$groupPaused || sih$startBarrier!=null && !sih$startReleased) {
             sih$pendingPlay = true;
             callback.cancel();
         }
@@ -35,7 +47,7 @@ abstract class GroupChannelMixin implements GroupPauseChannel {
 
     @Inject(method = "unpause", at = @At("HEAD"), cancellable = true)
     private void sih$keepGroupPaused(CallbackInfo callback) {
-        if (sih$groupPaused) {
+        if (sih$groupPaused || sih$startBarrier!=null && !sih$startReleased) {
             callback.cancel();
         } else if (sih$pendingPlay) {
             sih$pendingPlay = false;
@@ -46,11 +58,15 @@ abstract class GroupChannelMixin implements GroupPauseChannel {
 
     @Inject(method = "attachBufferStream", at = @At("HEAD"))
     private void sih$attachAcoustics(AudioStream stream, CallbackInfo callback) {
-        if (stream instanceof ManagedAudioStream) SprAcoustics.attach(source);
+        if (stream instanceof ManagedAudioStream managed) {
+            sih$startBarrier=managed.startBarrier();sih$startReleased=false;sih$groupPaused|=managed.initiallyPaused();
+            SprAcoustics.attach(source);
+        }
     }
 
     @Inject(method = "destroy", at = @At("HEAD"))
     private void sih$detachAcoustics(CallbackInfo callback) {
+        if(sih$startBarrier!=null)sih$startBarrier.leave(source);
         SprAcoustics.detach(source);
     }
 }

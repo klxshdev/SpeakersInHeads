@@ -43,6 +43,7 @@ final class GroupChannelControl {
         var engine = (SoundEngineAccessor) ((SoundManagerAccessor) client.getSoundManager()).getSoundEngine();
         var handles = new ArrayList<ChannelAccess.ChannelHandle>(sounds.size());
         for (var sound : sounds) {
+            if(sound.physicalPair())sound.setPaused(paused);
             var handle = engine.getInstanceToChannel().get(sound);
             if (handle != null) handles.add(handle);
         }
@@ -58,7 +59,7 @@ final class GroupChannelControl {
                 int source = groupChannel.sih$source();
                 int state = AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE);
                 if (state == (paused ? AL10.AL_PLAYING : AL10.AL_PAUSED)) sources[count++] = source;
-                else if (!paused && !gamePaused && state == AL10.AL_INITIAL && groupChannel.sih$hasPendingPlay()) {
+                else if (!paused && !gamePaused && state == AL10.AL_INITIAL && groupChannel.sih$hasPendingPlay() && groupChannel.sih$canStart()) {
                     groupChannel.sih$clearPendingPlay();
                     sources[count++] = source;
                 }
@@ -69,6 +70,10 @@ final class GroupChannelControl {
         });
     }
 
+    static void abandonPairStart(Minecraft client,java.util.concurrent.CompletableFuture<AudioStreamFactory.VirtualStereoStreams> opening){
+        var engine=(SoundEngineAccessor)((SoundManagerAccessor)client.getSoundManager()).getSoundEngine();
+        opening.thenAccept(streams->engine.getExecutor().execute(()->streams.left().startBarrier().leave(0)));
+    }
     static void setSourcesPaused(int[] sources, boolean paused) {
         if (paused) AL10.alSourcePausev(sources);
         else AL10.alSourcePlayv(sources);

@@ -56,21 +56,6 @@ final class CatalogHttp {
         return bytes.toByteArray();
     }
 
-    static byte[] spotifyTrack(String id, String token) throws IOException {
-        if (!id.matches("[A-Za-z0-9]{22}") || !token.matches("[A-Za-z0-9._~+/-]{1,4096}=*")) {
-            throw new IOException("Invalid Spotify authorization or track identifier.");
-        }
-        if (!REQUESTS.tryAcquire()) throw new MusicCatalog.RequestException("Too many music requests. Try again shortly.");
-        try {
-            var out = new java.io.ByteArrayOutputStream();
-            transfer(URI.create("https://api.spotify.com/v1/tracks/" + id), Set.of("api.spotify.com"),
-                    256 * 1024, out, ignored -> {}, token);
-            return out.toByteArray();
-        } finally {
-            REQUESTS.release();
-        }
-    }
-
     static void copy(URI first, Set<String> zones, int limit, java.io.OutputStream output) throws IOException {
         copy(first, zones, limit, output, ignored -> {});
     }
@@ -79,14 +64,14 @@ final class CatalogHttp {
                      java.util.function.IntConsumer progress) throws IOException {
         if (!REQUESTS.tryAcquire()) throw new MusicCatalog.RequestException("Too many music requests. Try again shortly.");
         try {
-            transfer(first, zones, limit, output, progress, null);
+            transfer(first, zones, limit, output, progress);
         } finally {
             REQUESTS.release();
         }
     }
 
     private static void transfer(URI first, Set<String> zones, int limit, java.io.OutputStream output,
-                                 java.util.function.IntConsumer progress, String spotifyToken) throws IOException {
+                                 java.util.function.IntConsumer progress) throws IOException {
         URI uri = first;
         long deadline = System.nanoTime() + Duration.ofSeconds(35).toNanos();
         for (int redirect = 0; redirect <= 3; redirect++) {
@@ -101,11 +86,10 @@ final class CatalogHttp {
                 connection.setConnectTimeout(6000);
                 connection.setReadTimeout(6000);
                 connection.setRequestProperty("User-Agent", "SpeakersInHeads/0.7.4 (Minecraft client)");
-                if (spotifyToken != null) connection.setRequestProperty("Authorization", "Bearer " + spotifyToken);
                 int status = connection.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String location = connection.getHeaderField("Location");
-                    if (spotifyToken != null || location == null || redirect == 3) {
+                    if (location == null || redirect == 3) {
                         throw new IOException("Provider redirect limit reached.");
                     }
                     uri = uri.resolve(location);

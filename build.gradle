@@ -21,9 +21,22 @@ loom {
 }
 
 sourceSets.test {
+    java.srcDir 'sih-core/src/shared/java'
     compileClasspath += sourceSets.client.output
     runtimeClasspath += sourceSets.client.output + sourceSets.client.runtimeClasspath
 }
+sourceSets.main.java.srcDir 'sih-protocol/src/main/java'
+// Cloud rollback code remains available to regression tests, never in the native client JAR.
+sourceSets.client.java.exclude 'dev/klxsh/speakersinheads/cloud/**', 'dev/klxsh/speakersinheads/ui/CloudScreen.java'
+sourceSets {
+    legacyCloud {
+        java.srcDir 'src/client/java'
+        java.include 'dev/klxsh/speakersinheads/cloud/**', 'dev/klxsh/speakersinheads/ui/CloudScreen.java'
+        compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.client.compileClasspath
+    }
+}
+sourceSets.test.compileClasspath += sourceSets.legacyCloud.output
+sourceSets.test.runtimeClasspath += sourceSets.legacyCloud.output
 
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -43,6 +56,17 @@ dependencies {
 
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
+}
+// Optional read-only decoder/cache timing probe; no game or network is started.
+tasks.register('probeNativeLocalAudio', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.klxsh.speakersinheads.audio.LocalAudioStageProbe'
+    doFirst { args providers.gradleProperty('sihProbeMusic').get() }
+}
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 }
 
 processResources {

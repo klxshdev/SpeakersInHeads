@@ -1,6 +1,5 @@
 package dev.klxsh.speakersinheads.music;
 
-import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -56,16 +55,8 @@ class ManagedFolderFinalTest {
     }
 
     @Test
-    void spotifyReadsTheArtistSeparatelyAndMatchesBothFilenameOrders() {
-        var row = JsonParser.parseString("""
-                {"name":"Sextape","artists":[{"name":"Deftones"}],"duration_ms":243000,
-                 "album":{"name":"Diamond Eyes","release_date":"2010-05-04"}}
-                """).getAsJsonObject();
-        var metadata = MetadataProviders.parseSpotifyTrack(row);
-        assertEquals("Sextape", metadata.title());
-        assertEquals("Deftones", metadata.artist());
-        assertEquals("Diamond Eyes", metadata.album());
-        assertEquals(243, metadata.seconds());
+    void metadataMatchesLocalFilenameWithoutProviderAccess() {
+        var metadata = new TrackMetadata("Sextape", "Deftones", "Diamond Eyes", 2010, 243, null, "");
         var track = new MusicTrack(temp.resolve("track.mp3"), "Sextape - Deftones", true, MusicTrack.Source.FOLDER);
         var cover = new MusicTrack(temp.resolve("cover.mp3"), "Other Artist - Sextape", true, MusicTrack.Source.FOLDER);
         assertEquals(List.of(track), AuthorizedImport.localMatches(List.of(track, cover), metadata.artist(), metadata.title()));

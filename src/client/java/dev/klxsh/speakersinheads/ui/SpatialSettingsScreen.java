@@ -75,12 +75,16 @@ public final class SpatialSettingsScreen extends StudioScreen {
                 left + 16, rowY, contentWidth - 72, rowHeight,
                 "Max Distance", maxNorm,
                 SpatialSettings.MIN_MAX_DISTANCE, SpatialSettings.MAX_MAX_DISTANCE,
-                "Sound fades to silence at this distance", settings::setMaxDistance
+                "Sound fades to silence at this distance", value -> {
+                    settings.setMaxDistance(value);
+                    dev.klxsh.speakersinheads.network.NativePlayback.radiusChanged(Math.round((float)value));
+                }
         );
         addRenderableWidget(maxSlider);
         var presets = StudioUi.button(Component.literal("Preset"), button -> {
             float next = SpatialSettings.nextRangePreset(settings.maxDistance());
             settings.setMaxDistance(next);
+            dev.klxsh.speakersinheads.network.NativePlayback.radiusChanged(Math.round(next));
             maxSlider.setDisplayedValue(next);
         }).bounds(left + 16 + contentWidth - 68, rowY, 68, rowHeight).build();
         presets.setTooltip(Tooltip.create(Component.literal("Cycle 16, 32, 48, 64, 80 and 96 blocks")));

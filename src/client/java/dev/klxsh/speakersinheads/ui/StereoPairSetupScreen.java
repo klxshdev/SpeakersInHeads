@@ -77,6 +77,7 @@ public final class StereoPairSetupScreen extends StudioScreen {
                 Identifier dim = client.level != null ? client.level.dimension().identifier() : Identifier.parse("minecraft:overworld");
 
                 StereoPairManager.createPair(pairName, dim, currentHeadPos, target.pos);
+                dev.klxsh.speakersinheads.network.NativePlayback.layoutChanged(currentHeadPos);
                 onClose();
             }).bounds(left + 14, listTop + i * rowHeight, contentWidth, rowHeight - 2).build();
 

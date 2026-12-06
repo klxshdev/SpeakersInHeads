@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1 Native Multiplayer & Stability Update
+
+- Publish the tested SIH Core Paper plugin and Fabric client together for Minecraft 26.3 / Java 25.
+- Start owner playback during async MP3 upload; retain its existing audio source and authoritative timeline when transfer completes.
+- Improve bounded MP3 transfer throughput, SHA-256 deduplication, persistent cache and source recovery.
+- Align physical Stereo Pair channels and improve playback controls and lifecycle handling.
+- Preserve Local Mode, ordinary physical groups, earlier releases and source/license materials.
+
 ## 0.8.0 Public Beta
 
 - Packages the 0.7.4-rc.2 playback behavior for the first public beta.
