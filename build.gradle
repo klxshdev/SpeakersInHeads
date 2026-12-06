@@ -57,6 +57,15 @@ dependencies {
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
 }
+
+// The public native checkout does not ship the retired Node/workerd relay fixture.
+// In a checkout with the relay fixture and its Node dependencies, run:
+// ./gradlew test -PsihLegacyRelayTest --tests '*CloudRelayWorkerdTest'
+tasks.named('test', Test) {
+    if (!providers.gradleProperty('sihLegacyRelayTest').isPresent()) {
+        exclude '**/CloudRelayWorkerdTest.class'
+    }
+}
 // Optional read-only decoder/cache timing probe; no game or network is started.
 tasks.register('probeNativeLocalAudio', JavaExec) {
     dependsOn testClasses
